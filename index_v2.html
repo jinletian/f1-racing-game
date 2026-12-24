@@ -43,6 +43,18 @@
   .rpm i { background:linear-gradient(90deg,#34c759,var(--gold),var(--red)); }
   .ers i { background:linear-gradient(90deg,#1e88e5,var(--cyan)); }
   .ers.active i { box-shadow:0 0 12px var(--cyan); }
+  .drs-tag { display:inline-block; margin-left:8px; font-size:9px; font-weight:800; letter-spacing:1px;
+    padding:2px 6px; border-radius:5px; border:1px solid var(--line); color:var(--muted); background:rgba(255,255,255,.05); }
+  .drs-tag.ready { color:#0b0d10; background:var(--green); border-color:var(--green); box-shadow:0 0 10px var(--green); }
+  .drs-tag.open { color:#0b0d10; background:var(--cyan); border-color:var(--cyan); box-shadow:0 0 12px var(--cyan); }
+  .drs-tag.slip { color:var(--gold); border-color:var(--gold); }
+  .set-row { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:13px 0; text-align:left; }
+  .set-row .k { font-size:11px; font-weight:700; color:var(--text); min-width:56px; }
+  .set-row .v { font-size:11px; color:var(--gold); font-variant-numeric:tabular-nums; min-width:40px; text-align:right; }
+  .set-row input[type=range] { flex:1; accent-color:var(--red); }
+  .set-row .seg { width:190px; }
+  .btn.ghost { background:rgba(255,255,255,.07); color:var(--text); border:1px solid var(--line);
+    padding:9px 18px; font-size:12px; margin-top:10px; }
   .minimap { padding:7px; }
   .minimap canvas { display:block; }
   .hint { position:fixed; bottom:14px; left:50%; transform:translateX(-50%); font-size:10px; color:var(--muted);
@@ -112,7 +124,7 @@
 
 <div class="hud bottombar">
   <div class="panel">
-    <div class="speedo"><span class="num" id="speed">0</span><span class="unit">KM/H</span><span class="gear">挡位 <b id="gear">N</b></span></div>
+    <div class="speedo"><span class="num" id="speed">0</span><span class="unit" id="speedUnit">KM/H</span><span class="gear">挡位 <b id="gear">N</b></span><span class="drs-tag" id="drsTag">DRS</span></div>
     <div class="bars">
       <div class="bar-wrap"><span class="bar-label">RPM</span><div class="bar rpm"><i id="rpmBar"></i></div></div>
       <div class="bar-wrap"><span class="bar-label">ERS</span><div class="bar ers" id="ersWrap"><i id="ersBar"></i></div></div>
@@ -120,7 +132,7 @@
   </div>
   <div class="panel minimap"><canvas id="mini" width="170" height="120"></canvas></div>
 </div>
-<div class="hint"><kbd>↑</kbd>/<kbd>W</kbd> 加速 · <kbd>↓</kbd>/<kbd>S</kbd> 刹车蓄能 · <kbd>←</kbd><kbd>→</kbd>/<kbd>A</kbd><kbd>D</kbd> 转向 · <kbd>Shift</kbd> ERS 加速 · <kbd>空格</kbd> 手刹 · <kbd>P</kbd> 暂停 · <kbd>R</kbd> 重开 · <kbd>M</kbd> 静音</div>
+<div class="hint"><kbd>↑</kbd>/<kbd>W</kbd> 加速 · <kbd>↓</kbd>/<kbd>S</kbd> 刹车蓄能 · <kbd>←</kbd><kbd>→</kbd>/<kbd>A</kbd><kbd>D</kbd> 转向 · <kbd>Shift</kbd> ERS · <kbd>F</kbd> DRS · <kbd>空格</kbd> 手刹 · <kbd>P</kbd> 暂停 · <kbd>R</kbd> 重开 · <kbd>M</kbd> 静音</div>
 
 <div class="countdown" id="countdown"></div>
 <div class="toast" id="toast"></div>
@@ -143,6 +155,7 @@
       <div><b>↓ / S</b>　刹车 / 回收能量</div>
       <div><b>← → / A D</b>　左右转向</div>
       <div><b>Shift</b>　ERS 爆发加速</div>
+      <div><b>F</b>　DRS 尾翼开启（直道区）</div>
       <div><b>空格</b>　手刹急转（漂移）</div>
       <div><b>P / R / M</b>　暂停 / 重开 / 静音</div>
     </div>
@@ -152,6 +165,7 @@
     </div>
     <div class="record" id="menuRecord"></div>
     <button class="btn" id="startBtn">开始比赛</button>
+    <button class="btn ghost" id="settingsBtn">⚙ 设置</button>
   </div>
 </div>
 
@@ -179,18 +193,43 @@
   </div>
 </div>
 
+<div class="overlay hidden" id="settingsOverlay">
+  <div class="card">
+    <div class="eyebrow">SETTINGS</div>
+    <h2>游戏设置</h2>
+    <div class="set-row"><span class="k">主音量</span><input type="range" id="setVol" min="0" max="100" step="1"><span class="v" id="setVolV">100%</span></div>
+    <div class="set-row"><span class="k">画质</span><div class="seg" id="segQual"><button data-v="0">低</button><button data-v="1" class="on">中</button><button data-v="2">高</button></div></div>
+    <div class="set-row"><span class="k">速度单位</span><div class="seg" id="segUnit"><button data-v="0" class="on">KM/H</button><button data-v="1">MPH</button></div></div>
+    <div class="set-row"><span class="k">音效</span><div class="seg" id="segSfx"><button data-v="0">关</button><button data-v="1" class="on">开</button></div></div>
+    <button class="btn" id="closeSettingsBtn">返回</button>
+  </div>
+</div>
+
 <script>
 (() => {
   const canvas = document.getElementById('game'), ctx = canvas.getContext('2d');
   const mini = document.getElementById('mini'), mctx = mini.getContext('2d');
   const $ = id => document.getElementById(id);
+
+  // ---------- 设置（持久化，先于 resize 加载） ----------
+  const LS_SET='f1_v2_settings';
+  const SET_DEFAULT={vol:100,quality:1,unit:0,sfx:1};
+  let settings={...SET_DEFAULT};
+  function loadSettings(){try{const s=JSON.parse(localStorage.getItem(LS_SET));if(s)settings={...SET_DEFAULT,...s};}catch(e){}}
+  function saveSettings(){try{localStorage.setItem(LS_SET,JSON.stringify(settings));}catch(e){}}
+  loadSettings();
+  let PART_CAP=[90,200,320][settings.quality];
+  let MAX_DPR=[1,1.5,2][settings.quality];
+
   function rr(c,x,y,w,h,r){ if(c.roundRect){c.roundRect(x,y,w,h,r);return;}
     c.moveTo(x+r,y);c.lineTo(x+w-r,y);c.quadraticCurveTo(x+w,y,x+w,y+r);c.lineTo(x+w,y+h-r);
     c.quadraticCurveTo(x+w,y+h,x+w-r,y+h);c.lineTo(x+r,y+h);c.quadraticCurveTo(x,y+h,x,y+h-r);
     c.lineTo(x,y+r);c.quadraticCurveTo(x,y,x+r,y);c.closePath(); }
 
   let W=0,H=0,DPR=Math.min(window.devicePixelRatio||1,2);
-  function resize(){ W=window.innerWidth;H=window.innerHeight;canvas.width=W*DPR;canvas.height=H*DPR;ctx.setTransform(DPR,0,0,DPR,0,0); }
+  function resize(){ W=window.innerWidth;H=window.innerHeight;
+    DPR=Math.min(window.devicePixelRatio||1,MAX_DPR);
+    canvas.width=W*DPR;canvas.height=H*DPR;ctx.setTransform(DPR,0,0,DPR,0,0); }
   window.addEventListener('resize',resize); resize();
 
   // ---------- 赛道：闭合 Catmull-Rom 样条 ----------
@@ -241,23 +280,62 @@
         text:BWORDS[Math.floor(i/40)%BWORDS.length],color:Math.floor(i/40)%2? '#e10600':'#1b1e24'});}}
   for(const i of [30,150,270,390]){const p=pts[i];stands.push({x:p[0]+p.nx*(HALF_W+52),y:p[1]+p.ny*(HALF_W+52),ang:Math.atan2(p.ty,p.tx)});}
 
+  // ---------- DRS 区：由低曲率直道自动划分 ----------
+  const DRS_ZONES=[];
+  {
+    // 从曲率最高处起扫，避免环形直道被拆成两段
+    let origin=0;for(let i=1;i<N;i++)if(pts[i].curv>pts[origin].curv)origin=i;
+    let start=-1;
+    for(let k=0;k<N;k++){const i=(origin+k)%N;
+      if(pts[i].curv<0.12){if(start<0)start=k;}
+      else{if(start>=0){const len=k-start;if(len>=34)DRS_ZONES.push([(origin+start)%N,(origin+k)%N]);start=-1;}}}
+    if(start>=0&&start>=34)DRS_ZONES.push([(origin+start)%N,origin%N]);
+    if(!DRS_ZONES.length)DRS_ZONES.push([0,80]);
+  }
+  function inDrs(idx){for(const [a,b] of DRS_ZONES){if(a<b){if(idx>=a&&idx<=b)return true;}else{if(idx>=a||idx<=b)return true;}}return false;}
+  // 与前车距离（沿赛道进度差，单位：赛道点）
+  function gapAhead(c){let best=Infinity;for(const o of cars){if(o===c)continue;
+    let d=o.idx-c.idx;if(d<-N/2)d+=N;if(d>N/2)d-=N;
+    if(d>0&&d<best)best=d;}return best;}
+
   // ---------- 音效 ----------
   let audio=null,osc=null,osc2=null,gain=null,filter=null,muted=false;
+  let crowd=null,crowdGain=null,skidOsc=null,skidGain=null;
   function initAudio(){ if(audio)return; const AC=window.AudioContext||window.webkitAudioContext; if(!AC)return;
     audio=new AC(); osc=audio.createOscillator();osc2=audio.createOscillator();gain=audio.createGain();filter=audio.createBiquadFilter();
     osc.type='sawtooth';osc2.type='square';filter.type='lowpass';filter.frequency.value=500;gain.gain.value=0;
-    osc.connect(filter);osc2.connect(filter);filter.connect(gain);gain.connect(audio.destination);osc.start();osc2.start(); }
-  function updateAudio(speedRatio,on,boost){ if(!audio)return;
-    if(muted||!on){gain.gain.setTargetAtTime(0,audio.currentTime,.05);return;}
+    osc.connect(filter);osc2.connect(filter);filter.connect(gain);gain.connect(audio.destination);osc.start();osc2.start();
+    // 观众底噪：低通滤波噪声循环
+    const buf=audio.createBuffer(1,audio.sampleRate*2,audio.sampleRate),data=buf.getChannelData(0);
+    for(let i=0;i<data.length;i++)data[i]=(Math.random()*2-1)*0.5;
+    crowd=audio.createBufferSource();crowd.buffer=buf;crowd.loop=true;
+    const cf=audio.createBiquadFilter();cf.type='lowpass';cf.frequency.value=700;
+    crowdGain=audio.createGain();crowdGain.gain.value=0;
+    crowd.connect(cf);cf.connect(crowdGain);crowdGain.connect(audio.destination);crowd.start();
+    // 轮胎啸叫：带通噪声
+    const sbuf=audio.createBuffer(1,audio.sampleRate,audio.sampleRate),sdata=sbuf.getChannelData(0);
+    for(let i=0;i<sdata.length;i++)sdata[i]=Math.random()*2-1;
+    skidOsc=audio.createBufferSource();skidOsc.buffer=sbuf;skidOsc.loop=true;
+    const sf=audio.createBiquadFilter();sf.type='bandpass';sf.frequency.value=1500;sf.Q.value=6;
+    skidGain=audio.createGain();skidGain.gain.value=0;
+    skidOsc.connect(sf);sf.connect(skidGain);skidGain.connect(audio.destination);skidOsc.start(); }
+  function volMul(){return (muted||!settings.sfx)?0:settings.vol/100;}
+  function updateAudio(speedRatio,on,boost,skid=0,crowdLevel=0){ if(!audio)return;
+    const vm=volMul();
+    if(!on||vm===0){gain.gain.setTargetAtTime(0,audio.currentTime,.05);
+      skidGain.gain.setTargetAtTime(0,audio.currentTime,.05);crowdGain.gain.setTargetAtTime(0,audio.currentTime,.05);return;}
     const f=60+speedRatio*210+(boost?55:0);
     osc.frequency.setTargetAtTime(f,audio.currentTime,.05);
     osc2.frequency.setTargetAtTime(f*0.5,audio.currentTime,.05);
     filter.frequency.setTargetAtTime(420+speedRatio*1400+(boost?600:0),audio.currentTime,.05);
-    gain.gain.setTargetAtTime(0.022+speedRatio*0.03,audio.currentTime,.06); }
-  function beep(freq,dur,vol=0.08,type='sine'){ if(!audio||muted)return;
+    gain.gain.setTargetAtTime((0.022+speedRatio*0.03)*vm,audio.currentTime,.06);
+    skidGain.gain.setTargetAtTime(Math.min(1,skid)*0.035*vm,audio.currentTime,.04);
+    crowdGain.gain.setTargetAtTime((0.006+crowdLevel*0.008)*vm,audio.currentTime,.2); }
+  function beep(freq,dur,vol=0.08,type='sine'){ if(!audio||volMul()===0)return;
     const o=audio.createOscillator(),g=audio.createGain();o.type=type;o.frequency.value=freq;
-    g.gain.setValueAtTime(vol,audio.currentTime);g.gain.exponentialRampToValueAtTime(0.001,audio.currentTime+dur);
+    g.gain.setValueAtTime(vol*volMul(),audio.currentTime);g.gain.exponentialRampToValueAtTime(0.001,audio.currentTime+dur);
     o.connect(g);g.connect(audio.destination);o.start();o.stop(audio.currentTime+dur); }
+  function shiftSound(){beep(120,.05,.045,'sawtooth');}
 
   // ---------- 配置与状态 ----------
   const TEAM=[{name:'YOU',color:'#e10600',accent:'#ffffff',player:true},
@@ -303,12 +381,28 @@
   bindSeg('segLaps',v=>{TOTAL_LAPS=v;});
   bindSeg('segDiff',v=>{diffIdx=v;diff=DIFF[diffIdx];});
 
+  // 设置面板
+  function syncSettingsUI(){
+    $('setVol').value=settings.vol;$('setVolV').textContent=settings.vol+'%';
+    $('speedUnit').textContent=settings.unit?'MPH':'KM/H';
+    for(const [id,key] of [['segQual','quality'],['segUnit','unit'],['segSfx','sfx']]){
+      $(id).querySelectorAll('button').forEach(b=>b.classList.toggle('on',parseFloat(b.dataset.v)===settings[key]));
+    }
+  }
+  syncSettingsUI();
+  $('settingsBtn').addEventListener('click',()=>{syncSettingsUI();$('settingsOverlay').classList.remove('hidden');});
+  $('closeSettingsBtn').addEventListener('click',()=>{$('settingsOverlay').classList.add('hidden');});
+  $('setVol').addEventListener('input',e=>{settings.vol=parseInt(e.target.value,10);$('setVolV').textContent=settings.vol+'%';saveSettings();});
+  bindSeg('segQual',v=>{settings.quality=v;PART_CAP=[90,200,320][v];MAX_DPR=[1,1.5,2][v];saveSettings();resize();});
+  bindSeg('segUnit',v=>{settings.unit=v;saveSettings();$('speedUnit').textContent=v?'MPH':'KM/H';updateHUD(cars[0]);});
+  bindSeg('segSfx',v=>{settings.sfx=v;saveSettings();if(!v)updateAudio(0,false,false);});
+
   function makeCar(team,idx){
     const startIdx=Math.max(0,N-12-idx*5),p=pts[startIdx],off=(idx%2===0?-1:1)*22;
     return{...team,x:p[0]+p.nx*off,y:p[1]+p.ny*off,angle:Math.atan2(p.ty,p.tx),
       speed:0,steer:0,drift:0,idx:startIdx,progress:-(N-startIdx),lap:0,finished:false,
       aiOffset:off,aiSpeed:diff.ai+idx*0.028,offTrack:false,ers:45,boost:false,
-      lastSkid:0,smoke:0};
+      drs:false,drsReady:false,slipstream:false,lastSkid:0,smoke:0,lastGear:'N'};
   }
   function resetCars(){cars=TEAM.map((t,i)=>makeCar(t,i));raceTime=0;curLapStart=0;bestLap=null;playerLap=1;
     particles=[];skids=[];shake=0;lastPos=null;}
@@ -323,7 +417,7 @@
 
   // ---------- 物理 ----------
   const MAX_SPEED=560, ACCEL=350, BRAKE=540, REVERSE=150, DRAG=92, OFF_CAP=215;
-  function spawnParticle(x,y,vx,vy,life,size,color){ if(particles.length>320)particles.shift();
+  function spawnParticle(x,y,vx,vy,life,size,color){ if(particles.length>PART_CAP)particles.shift();
     particles.push({x,y,vx,vy,life,max:life,size,color}); }
   function updateCar(c,dt){
     if(c.finished)return;
@@ -335,13 +429,20 @@
     if(c.player){
       const up=keys['arrowup']||keys['w'],down=keys['arrowdown']||keys['s'];
       const left=keys['arrowleft']||keys['a'],right=keys['arrowright']||keys['d'];
-      const handbrake=keys[' '],boostKey=keys['shift']||keys['shiftleft'];
+      const handbrake=keys[' '],boostKey=keys['shift']||keys['shiftleft'],drsKey=keys['f'];
+      // DRS：仅在 DRS 区、紧跟前车、速度足够时可用
+      const gap=gapAhead(c);
+      c.slipstream=!c.offTrack&&gap<10&&c.speed>baseCap*0.5;
+      c.drsReady=inDrs(c.idx)&&!c.offTrack&&gap<22&&c.speed>baseCap*0.55;
+      const wasDrs=c.drs;
+      c.drs=!!(drsKey&&c.drsReady);
+      if(c.drs&&!wasDrs){beep(1180,.12,.06,'triangle');showToast('DRS 开启',0.7);}
       const wantBoost=boostKey&&c.ers>2&&up&&!c.offTrack;
       if(wantBoost){c.boost=true;c.ers=Math.max(0,c.ers-26*dt);}
       else if(down&&c.speed>0){c.ers=Math.min(100,c.ers+20*dt);}
       else c.ers=Math.min(100,c.ers+3*dt);
-      const cap=baseCap+(c.boost?115:0);
-      if(up)c.speed+=(ACCEL+(c.boost?200:0))*dt;
+      const cap=baseCap+(c.boost?115:0)+(c.drs?95:0)+(c.slipstream?32:0);
+      if(up)c.speed+=(ACCEL+(c.boost?200:0)+(c.drs?130:0))*dt;
       if(down)c.speed-=(c.speed>0?BRAKE:ACCEL*0.5)*dt;
       if(!up&&!down)c.speed-=Math.sign(c.speed)*Math.min(Math.abs(c.speed),DRAG*dt);
       if(handbrake)c.speed-=Math.sign(c.speed)*Math.min(Math.abs(c.speed),270*dt);
@@ -354,11 +455,16 @@
       if(Math.abs(turn)>0.6&&Math.abs(c.speed)>160) c.speed-=Math.abs(turn)*c.speed*0.045*dt*(1-grip*0.5);
       c.speed=Math.max(-REVERSE,Math.min(cap,c.speed));
     } else {
-      // AI：曲率前瞻减速 + 走线 + 直道 ERS
+      // AI：曲率前瞻减速 + 走线 + 直道 ERS + DRS/尾流
       const curvAhead=Math.max(...Array.from({length:16},(_,k)=>pts[(c.idx+k)%N].curv));
       let cap=baseCap*(1-Math.min(0.55,curvAhead*0.85));
+      const gap=gapAhead(c);
+      c.slipstream=!c.offTrack&&gap<10&&c.speed>baseCap*0.5;
+      c.drsReady=inDrs(c.idx)&&!c.offTrack&&gap<22&&c.speed>baseCap*0.55;
+      c.drs=c.drsReady&&diffIdx>=1;
       if(curvAhead<0.12&&c.ers>40&&c.speed>baseCap*0.7){c.boost=true;c.ers=Math.max(0,c.ers-24*dt);cap+=70;}
       else c.ers=Math.min(100,c.ers+10*dt);
+      cap+=(c.drs?80:0)+(c.slipstream?28:0);
       const look=diff.look+Math.round(Math.abs(c.speed)/MAX_SPEED*6);
       const target=pts[(c.idx+look)%N];
       const tx=target[0]+target.nx*c.aiOffset,ty=target[1]+target.ny*c.aiOffset;
@@ -449,9 +555,20 @@
     for(const side of [-1,1]){tctx.beginPath();for(let i=0;i<=N;i++){const p=pts[i%N];
       const x=p[0]+p.nx*(HALF_W-5)*side,y=p[1]+p.ny*(HALF_W-5)*side;
       if(i===0)tctx.moveTo(x,y);else tctx.lineTo(x,y);}tctx.stroke();}
-    // 中心虚线
-    tctx.save();tctx.setLineDash([18,24]);tctx.strokeStyle='rgba(255,255,255,.16)';tctx.lineWidth=2;
-    tctx.beginPath();tctx.moveTo(pts[0][0],pts[0][1]);for(let i=1;i<N;i++)tctx.lineTo(pts[i][0],pts[i][1]);tctx.closePath();tctx.stroke();tctx.restore();
+  // 中心虚线
+  tctx.save();tctx.setLineDash([18,24]);tctx.strokeStyle='rgba(255,255,255,.16)';tctx.lineWidth=2;
+  tctx.beginPath();tctx.moveTo(pts[0][0],pts[0][1]);for(let i=1;i<N;i++)tctx.lineTo(pts[i][0],pts[i][1]);tctx.closePath();tctx.stroke();tctx.restore();
+  // DRS 区标记（绿色边线 + 起点字样）
+  for(const [a,b] of DRS_ZONES){
+    const len=b>=a?b-a:b+N-a;
+    tctx.save();tctx.setLineDash([10,10]);tctx.strokeStyle='rgba(52,199,89,.55)';tctx.lineWidth=2;
+    for(const side of [-1,1]){tctx.beginPath();
+      for(let k=0;k<=len;k+=2){const p=pts[(a+k)%N];const x=p[0]+p.nx*(HALF_W-9)*side,y=p[1]+p.ny*(HALF_W-9)*side;
+        if(k===0)tctx.moveTo(x,y);else tctx.lineTo(x,y);}tctx.stroke();}
+    const sp=pts[a];tctx.translate(sp[0],sp[1]);tctx.rotate(Math.atan2(sp.ty,sp.tx));
+    tctx.setLineDash([]);tctx.fillStyle='rgba(52,199,89,.45)';tctx.font='800 10px sans-serif';tctx.textAlign='center';tctx.textBaseline='middle';
+    tctx.fillText('DRS',0,0);tctx.restore();
+  }
     // 起跑线
     const p0=pts[0],cols=2,rows=12,cell=(HALF_W*2)/rows,len=16;
     for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){tctx.fillStyle=(r+c)%2===0?'#fff':'#111';
@@ -482,7 +599,10 @@
   function drawCar(c){
     ctx.save();ctx.translate(c.x,c.y);ctx.rotate(c.angle);
     ctx.fillStyle='rgba(0,0,0,.38)';ctx.beginPath();rr(ctx,-20,-10,44,24,4);ctx.fill();
-    ctx.fillStyle=c.accent;ctx.fillRect(15,-14,7,28);ctx.fillRect(-22,-13,6,26);
+    ctx.fillStyle=c.accent;ctx.fillRect(15,-14,7,28);
+    // 尾翼：DRS 开启时放平
+    if(c.drs){ctx.fillStyle=c.drs?'#39d7ff':c.accent;ctx.fillRect(-22,-9,5,18);}
+    else ctx.fillRect(-22,-13,6,26);
     ctx.fillStyle='#111';for(const [x,y] of [[12,-12],[12,12],[-13,-12],[-13,12]]){ctx.beginPath();rr(ctx,x-5,y-3.5,10,7,2);ctx.fill();}
     // 车身渐变高光
     const g=ctx.createLinearGradient(-20,0,20,0);g.addColorStop(0,c.color);g.addColorStop(0.55,c.color);g.addColorStop(1,'rgba(255,255,255,.35)');
@@ -493,7 +613,7 @@
     ctx.fillStyle=c.player?'#fff':'#e8e8e8';ctx.beginPath();ctx.arc(2,0,2.6,0,Math.PI*2);ctx.fill();
     // 刹车灯 / ERS
     ctx.fillStyle=c.speed<0?'#fff':(keys['arrowdown']||keys['s'])&&c.player?'#ff5555':'#ff2d2d';ctx.fillRect(-21,-3,2,6);
-    if(c.boost){ctx.fillStyle='rgba(57,215,255,.9)';ctx.beginPath();ctx.arc(-24,0,4,0,Math.PI*2);ctx.fill();}
+    if(c.boost||c.drs){ctx.fillStyle=c.drs?'rgba(57,215,255,.9)':'rgba(57,215,255,.85)';ctx.beginPath();ctx.arc(-24,0,c.drs?5:4,0,Math.PI*2);ctx.fill();}
     if(c.player){ctx.strokeStyle='rgba(255,255,255,.28)';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(0,0,24,0,Math.PI*2);ctx.stroke();}
     ctx.restore();
     if(!c.player){ctx.font='600 10px sans-serif';ctx.textAlign='center';ctx.fillStyle='rgba(255,255,255,.8)';ctx.fillText(c.name,c.x,c.y-24);}
@@ -508,10 +628,17 @@
   }
   function updateHUD(player){
     const kmh=Math.round(Math.abs(player.speed)/MAX_SPEED*320);
-    $('speed').textContent=kmh;
-    $('gear').textContent=player.speed<-1?'R':kmh<5?'N':Math.min(8,Math.max(1,Math.ceil(kmh/40)));
+    const disp=settings.unit?Math.round(kmh*0.621371):kmh;
+    $('speed').textContent=disp;
+    const gear=player.speed<-1?'R':kmh<5?'N':Math.min(8,Math.max(1,Math.ceil(kmh/40)));
+    $('gear').textContent=gear;
+    if(gear!==player.lastGear&&player.lastGear!=='N'&&gear!=='N')shiftSound();
+    player.lastGear=gear;
     $('rpmBar').style.width=Math.min(100,(kmh/320)*100)+'%';
     $('ersBar').style.width=player.ers+'%';$('ersWrap').classList.toggle('active',player.boost);
+    const dt=$('drsTag');
+    dt.className='drs-tag'+(player.drs?' open':player.drsReady?' ready':player.slipstream?' slip':'');
+    dt.textContent=player.drs?'DRS 开启':player.drsReady?'DRS 就绪':player.slipstream?'尾流':'DRS';
     $('lap').innerHTML=`${playerLap}<span style="font-size:12px;color:var(--muted)">/${TOTAL_LAPS}</span>`;
     const p=rank().findIndex(c=>c.player)+1;
     $('pos').innerHTML=`${p}<span style="font-size:12px;color:var(--muted)">/4</span>`;
@@ -536,7 +663,10 @@
           const dots=$('lights').querySelectorAll('i');dots[lightCount].className='on';lightCount++;}}
     } else if(state==='racing'){
       raceTime+=dt;for(const c of cars)updateCar(c,dt);collide(dt);
-      const p=cars[0];updateAudio(Math.min(1,Math.abs(p.speed)/MAX_SPEED),true,p.boost);updateHUD(p);
+      const p=cars[0];
+      const skid=Math.min(1,Math.abs(p.drift)/1.2)*(Math.abs(p.speed)>130?1:0)+(p.offTrack&&Math.abs(p.speed)>120?0.5:0);
+      const crowd=1-Math.min(1,gapAhead(p)/40);
+      updateAudio(Math.min(1,Math.abs(p.speed)/MAX_SPEED),true,p.boost||p.drs,skid,crowd);updateHUD(p);
       if(p.offTrack&&Math.abs(p.speed)>60&&toastTimer<=0)showToast('⚠ 冲出赛道 · 抓地力下降',0.5);
       if(shake>0)shake=Math.max(0,shake-dt*14);
     } else updateAudio(0,false,false);
